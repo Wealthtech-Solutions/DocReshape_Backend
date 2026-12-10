@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TikTok - Get Coins</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="header">
+    <div class="logo">
+      <img src="https://upload.wikimedia.org/wikipedia/en/a/a9/TikTok_logo.svg" alt="TikTok Logo" />
+    </div>
+    <div class="search-bar">
+      <input type="text" placeholder="Search" />
+    </div>
+    <button class="login-btn">Log in</button>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <div class="card-header">
+       <h2>Get Coins</h2>
+        <p class="showNotification">show Notification</p>
+        </div>
+      <div class="login-box">
+        <div class="avatar"></div>
+        <p>Log in</p>
+      </div>
+
+      <p class="note">
+        <strong>Recharge:</strong> <span class="save">Save up to 35% compard to in' app purchase.</span>
+      </p>
+
+      <div class="coins-grid">
+        <div class="coin" data-price="0.60" data-name="30"><span><img src="/image/newTiktuk.png" alt="" style="width: 20px; height: 20px; border-radius: 50%;"> 70</span><p>$0.60</p></div>
+        <div class="coin" data-price="3.5" data-name="350"><span><img src="/image/newTiktuk.png" alt="" style="width: 20px; height: 20px; border-radius: 50%;"> 350</span><p>$3.5</p></div>
+        <div class="coin" data-price="7.4" data-name="700"><span><img src="/image/newTiktuk.png" alt="" style="width: 20px; height: 20px; border-radius: 50%;"> 700</span><p>$7.4</p></div>
+        <div class="coin" data-price="16.30" data-name="1400"><span><img src="/image/newTiktuk.png" alt="" style="width: 20px; height: 20px; border-radius: 50%;"> 1,400</span><p>$16.30</p></div>
+        <div class="coin" data-price="37" data-name="3500"><span><img src="/image/newTiktuk.png" alt="" style="width: 20px; height: 20px; border-radius: 50%;"> 3,500</span><p>$37</p></div>
+        <div class="coin" data-price="72" data-name="7000"><span><img src="/image/newTiktuk.png" alt="" style="width: 20px; height: 20px; border-radius: 50%;"> 7,000</span><p>$72</p></div>
+        <div class="coin" data-price="185.5" data-name="17500"><span><img src="/image/newTiktuk.png" alt="" style="width: 20px; height: 20px; border-radius: 50%;"> 17,500</span><p>$185.5</p></div>
+        <div class="coin custom">
+          <span><img src="/image/newTiktuk.png" alt="" style="width: 20px; height: 20px; border-radius: 50%;"> Custom</span>
+          <input type="number" id="customInput" placeholder="Enter $ amount" min="0" />
+        </div>
+      </div>
+
+      <!-- Payments methods -->
+       <div class="payment">
+         <p class="payment-methods">Payment methods</p>
+         <img src="https://upload.wikimedia.org/wikipedia/commons/3/39/PayPal_logo.svg" class="paypal-logo" alt="PayPal" />
+         <img src="https://upload.wikimedia.org/wikipedia/commons/5/5e/Visa_Inc._logo.svg" class="visa-logo" alt="Visa" />
+         <img src="https://upload.wikimedia.org/wikipedia/commons/2/2a/Mastercard-logo.svg" class="mastercard-logo" alt="Mastercard" />
+       </div>
+
+      <div class="total">
+        <p>Total: <strong id="totalAmount">NGN0</strong></p>
+      </div>
+
+      <div class="rechargeLayout">
+     <button id="rechargeBtn" class="recharge-btn" disabled>Recharge</button>
+      <div class="secure">
+        <img src="https://upload.wikimedia.org/wikipedia/commons/f/fc/Padlock-silver.svg" alt="secure" />
+        <span> <b>SECURE</b> <br> Payment</span>
+      </div>
+        </div>
+    </section>
+
+    <section class="invite-card">
+        <!-- <div class="invite-icon">👋</div> -->
+        <img src="/image/clapp.png" alt="" class="invite-icon">
+        <div>
+      <p class="invite-title">Invite & Get Rewards</p>
+      <p class="invite-sub">Check out this new feature!</p>
+      </div>
+    </section>
+
+    <!-- <div class="help-icon">❔</div> -->
+  </main>
+
+  <!-- POPUP -->
+  <div id="popup" class="popup-overlay">
+    <div class="popup">
+      <div class="popup-check">✔</div>
+      <h3>Payment Completed</h3>
+      <img src="https://upload.wikimedia.org/wikipedia/commons/3/39/PayPal_logo.svg" class="paypal-logo" alt="PayPal" />
+      <h4>Payment method</h4>
+      <p id="popupText"></p>
+      <p>Coin will be added shortly, please wait between 10 minutes to 1 hour.</p>
+      <button id="okBtn">OK</button>
+    </div>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
