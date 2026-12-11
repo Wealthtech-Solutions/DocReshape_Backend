@@ -73,6 +73,17 @@ export interface ProviderConfig {
   scope: string;
 }
 
+export class OAuthVerificationError extends Error {
+  constructor(public readonly reason: string, public readonly httpStatus?: number) {
+    super(reason);
+    this.name = "OAuthVerificationError";
+  }
+}
+
+const tokenErrorCodes = new Set([
+  "invalid_client", "invalid_grant", "invalid_request", "unauthorized_client", "redirect_uri_mismatch",
+]);
+
 export function providerConfig(provider: Provider): ProviderConfig | null {
   const base = process.env.OAUTH_API_URL || "http://localhost:" + (process.env.PORT || "8000");
   const callback = new URL("/ducconverter/auth/oauth/" + provider + "/callback", base);
@@ -127,18 +138,24 @@ export async function verifyAuthorization(
   const response = await fetch(config.token, {
     method: "POST", body, signal: AbortSignal.timeout(10000), redirect: "error",
   });
-  if (!response.ok) throw new Error("Provider rejected the authorization");
+  if (!response.ok) {
+    const failure: unknown = await response.json().catch(() => null);
+    const providerError = typeof failure === "object" && failure !== null && "error" in failure ? failure.error : undefined;
+    const reason = typeof providerError === "string" && tokenErrorCodes.has(providerError)
+      ? providerError : "token-exchange-rejected";
+    throw new OAuthVerificationError(reason, response.status);
+  }
   const { id_token } = await response.json() as { id_token?: unknown };
-  if (typeof id_token !== "string") throw new Error("Missing provider ID token");
+  if (typeof id_token !== "string") throw new OAuthVerificationError("missing-id-token");
 
   const decoded = jwt.decode(id_token, { complete: true });
-  if (!decoded?.header.kid || decoded.header.alg !== "RS256") throw new Error("Invalid provider ID token");
+  if (!decoded?.header.kid || decoded.header.alg !== "RS256") throw new OAuthVerificationError("invalid-id-token-header");
 
   const keyResponse = await fetch(config.keys, { signal: AbortSignal.timeout(10000), redirect: "error" });
-  if (!keyResponse.ok) throw new Error("Provider keys unavailable");
+  if (!keyResponse.ok) throw new OAuthVerificationError("provider-keys-unavailable", keyResponse.status);
   const { keys } = await keyResponse.json() as { keys: Array<JsonWebKey & { kid?: string }> };
   const matchingKey = keys.find((key) => key.kid === decoded.header.kid);
-  if (!matchingKey) throw new Error("No matching provider key");
+  if (!matchingKey) throw new OAuthVerificationError("missing-provider-key");
 
   const identity = jwt.verify(id_token, createPublicKey({ key: matchingKey, format: "jwk" }), {
     algorithms: ["RS256"],
@@ -149,7 +166,7 @@ export async function verifyAuthorization(
     typeof identity === "string" || typeof identity.exp !== "number" ||
     typeof identity.sub !== "string" || !identity.sub || identity.nonce !== nonce ||
     (identity.azp !== undefined && identity.azp !== config.clientId)
-  ) throw new Error("Invalid provider identity");
+  ) throw new OAuthVerificationError("invalid-id-token-claims");
 
   return identity;
 }

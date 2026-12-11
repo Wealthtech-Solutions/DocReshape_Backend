@@ -5,7 +5,7 @@ import OAuthHandoff from "../models/OAuthHandoff";
 import generateToken from "../utils/generateToken";
 import {
   challenge, isChallenge, isProvider, providerConfig, randomCode,
-  readState, sealState, verifyAuthorization, Provider,
+  readState, sealState, verifyAuthorization, OAuthVerificationError, Provider,
 } from "../services/socialAuth";
 import { JwtPayload } from "jsonwebtoken";
 import { claimConfiguredSuperAdmin, defaultRoleId, isSuperAdminEmail } from "../services/accountRoles";
@@ -148,17 +148,21 @@ export const finishSocialAuth = async (req: Request, res: Response) => {
     return res.redirect(303, frontendUrl(authPath, { error: "cancelled" }));
   }
 
+  let stage = "verify-provider";
   try {
     const identity = await verifyAuthorization(provider, config, values.code, attempt.nonce, attempt.verifier);
+    stage = "resolve-account";
     const account = await resolveAccount(provider, identity, values.user);
     if (!account || account.user.suspendedAt) return res.redirect(303, frontendUrl(authPath, { error: "account-unavailable" }));
     let { user } = account;
     if (!account.googleLink && provider === "google" && typeof identity.email === "string" &&
         (identity.email_verified === true || identity.email_verified === "true") && typeof identity.sub === "string") {
+      stage = "check-admin-role";
       user = await claimConfiguredSuperAdmin(user, identity.email, identity.sub);
       if (user.suspendedAt) return res.redirect(303, frontendUrl(authPath, { error: "account-unavailable" }));
     }
 
+    stage = "create-handoff";
     const code = randomCode();
     await OAuthHandoff.create({
       codeHash: challenge(code),
@@ -168,9 +172,17 @@ export const finishSocialAuth = async (req: Request, res: Response) => {
       googleLink: account.googleLink,
       expiresAt: new Date(Date.now() + (account.googleLink ? 5 : 2) * 60 * 1000),
     });
+    stage = "redirect-to-frontend";
     return res.redirect(303, frontendUrl("/oauth/complete", { provider, code, mode: attempt.mode }));
-  } catch {
-    console.error("Social sign-in failed for " + provider);
+  } catch (error) {
+    console.error("Social sign-in failed", {
+      provider,
+      stage,
+      errorType: error instanceof Error ? error.name : "UnknownError",
+      ...(error instanceof OAuthVerificationError ? { reason: error.reason, status: error.httpStatus } : {}),
+      ...(typeof error === "object" && error !== null && "code" in error && typeof error.code === "number"
+        ? { code: error.code } : {}),
+    });
     return res.redirect(303, frontendUrl(authPath, { error: "failed" }));
   }
 };
