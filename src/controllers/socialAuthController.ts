@@ -53,23 +53,32 @@ function profileName(provider: Provider, identity: JwtPayload, appleUser: unknow
   return provider === "google" ? "Google user" : "Apple user";
 }
 
-async function resolveAccount(provider: Provider, identity: JwtPayload, appleUser: unknown) {
+async function resolveAccount(provider: Provider, identity: JwtPayload, appleUser: unknown): Promise<{
+  user: IUser;
+  googleLink?: { subject: string; email: string };
+} | null> {
+  if (typeof identity.sub !== "string" || !identity.sub) return null;
   const field = provider === "google" ? "googleSubject" : "appleSubject";
   const providerMatch = { [field]: identity.sub };
   const existing = await User.findOne(providerMatch).select("+suspendedAt +sessionVersion");
-  if (existing) return existing;
+  if (existing) return { user: existing };
 
   const email = typeof identity.email === "string" ? identity.email.trim().toLowerCase() : "";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
       (identity.email_verified !== true && identity.email_verified !== "true")) return null;
   if (provider !== "google" && isSuperAdminEmail(email)) return null;
 
-  // Require a separate, authenticated linking flow before joining two accounts.
-  if (await User.exists({ email }).collation({ locale: "en", strength: 2 })) return null;
+  const [account, duplicate] = await User.find({ email }).collation({ locale: "en", strength: 2 }).limit(2)
+    .select("-password +suspendedAt +sessionVersion +googleSubject +googleSignInOnly +ownerSignupPending +signupEmail");
+  if (account) {
+    if (provider !== "google" || duplicate || account.googleSubject != null || account.googleSignInOnly ||
+        account.suspendedAt || account.ownerSignupPending || account.signupEmail) return null;
+    return { user: account, googleLink: { subject: identity.sub, email: account.email } };
+  }
 
   const name = profileName(provider, identity, appleUser);
   try {
-    return await User.create({
+    const user = await User.create({
       ...providerMatch,
       name,
       email,
@@ -77,9 +86,11 @@ async function resolveAccount(provider: Provider, identity: JwtPayload, appleUse
       password: await bcrypt.hash(randomCode(), 10),
       roleId: await defaultRoleId(),
     });
+    return { user };
   } catch (error) {
     if (!duplicateKey(error)) throw error;
-    return User.findOne(providerMatch).select("+suspendedAt +sessionVersion");
+    const user = await User.findOne(providerMatch).select("+suspendedAt +sessionVersion");
+    return user ? { user } : null;
   }
 }
 
@@ -139,9 +150,10 @@ export const finishSocialAuth = async (req: Request, res: Response) => {
 
   try {
     const identity = await verifyAuthorization(provider, config, values.code, attempt.nonce, attempt.verifier);
-    let user: IUser | null = await resolveAccount(provider, identity, values.user);
-    if (!user || user.suspendedAt) return res.redirect(303, frontendUrl(authPath, { error: "account-unavailable" }));
-    if (provider === "google" && typeof identity.email === "string" &&
+    const account = await resolveAccount(provider, identity, values.user);
+    if (!account || account.user.suspendedAt) return res.redirect(303, frontendUrl(authPath, { error: "account-unavailable" }));
+    let { user } = account;
+    if (!account.googleLink && provider === "google" && typeof identity.email === "string" &&
         (identity.email_verified === true || identity.email_verified === "true") && typeof identity.sub === "string") {
       user = await claimConfiguredSuperAdmin(user, identity.email, identity.sub);
       if (user.suspendedAt) return res.redirect(303, frontendUrl(authPath, { error: "account-unavailable" }));
@@ -153,7 +165,8 @@ export const finishSocialAuth = async (req: Request, res: Response) => {
       browserChallenge: attempt.browserChallenge,
       userId: user._id,
       sessionVersion: user.sessionVersion ?? 0,
-      expiresAt: new Date(Date.now() + 2 * 60 * 1000),
+      googleLink: account.googleLink,
+      expiresAt: new Date(Date.now() + (account.googleLink ? 5 : 2) * 60 * 1000),
     });
     return res.redirect(303, frontendUrl("/oauth/complete", { provider, code, mode: attempt.mode }));
   } catch {
@@ -162,21 +175,56 @@ export const finishSocialAuth = async (req: Request, res: Response) => {
   }
 };
 
+async function linkGoogleAccount(user: IUser, link: { subject: string; email: string }, password: string) {
+  if (user.email !== link.email || user.googleSubject != null || user.googleSignInOnly ||
+      user.ownerSignupPending || user.signupEmail || !await bcrypt.compare(password, user.password)) return null;
+
+  const version = user.sessionVersion ?? 0;
+  try {
+    return await User.findOneAndUpdate({
+      _id: user._id,
+      email: link.email,
+      password: user.password,
+      sessionVersion: version === 0 ? { $in: [0, null] } : version,
+      suspendedAt: null,
+      googleSubject: null,
+      googleSignInOnly: { $ne: true },
+      ownerSignupPending: { $ne: true },
+      signupEmail: null,
+    }, { $set: { googleSubject: link.subject } }, { new: true }).select("+sessionVersion");
+  } catch (error) {
+    if (duplicateKey(error)) return null;
+    throw error;
+  }
+}
+
 export const exchangeSocialCode = async (req: Request, res: Response) => {
   res.set("Cache-Control", "no-store");
-  const { code, verifier } = req.body ?? {};
-  if (!isChallenge(code) || !isChallenge(verifier)) {
-    return res.status(400).json({ message: "Start a new sign-in from the sign-up page." });
+  const { code, verifier, password } = req.body ?? {};
+  if (!isChallenge(code) || !isChallenge(verifier) || (password !== undefined && (typeof password !== "string" || !password))) {
+    return res.status(400).json({ message: "Start a new Google sign-in or enter your current password." });
   }
 
-  const handoff = await OAuthHandoff.findOneAndDelete({
+  const match = {
     codeHash: challenge(code),
     browserChallenge: challenge(verifier),
     expiresAt: { $gt: new Date() },
-  });
-  const user = handoff && await User.findById(handoff.userId).select("+suspendedAt +sessionVersion");
-  if (!user || user.suspendedAt || (user.sessionVersion ?? 0) !== (handoff?.sessionVersion ?? 0)) {
+  };
+  const handoff = await OAuthHandoff.findOneAndDelete({ ...match, googleLink: { $exists: password !== undefined } });
+  if (!handoff && password === undefined && await OAuthHandoff.exists({ ...match, "googleLink.subject": { $exists: true } })) {
+    return res.status(409).json({ code: "google-password-required", message: "Confirm your DocReshape password to connect Google." });
+  }
+
+  let user = handoff && await User.findById(handoff.userId)
+    .select("+suspendedAt +sessionVersion +googleSubject +googleSignInOnly +ownerSignupPending +signupEmail");
+  if (!handoff || !user || user.suspendedAt || (user.sessionVersion ?? 0) !== (handoff.sessionVersion ?? 0)) {
     return res.status(400).json({ message: "This sign-in request expired or the account is unavailable." });
+  }
+  if (handoff.googleLink) {
+    user = await linkGoogleAccount(user, handoff.googleLink, password);
+    if (!user) {
+      return res.status(400).json({ message: "Could not connect Google. Check your password and start again." });
+    }
   }
 
   res.json({
